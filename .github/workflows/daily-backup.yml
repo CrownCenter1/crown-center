@@ -1,0 +1,74 @@
+name: Daily Database Backup
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout backups branch
+        uses: actions/checkout@v4
+        with:
+          ref: backups
+          fetch-depth: 1
+        continue-on-error: true
+
+      - name: Initialize backups branch if missing
+        run: |
+          if [ ! -d ".git" ]; then
+            git init -b backups
+            git remote add origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install pg client
+        run: npm install pg@8.20.0
+
+      - name: Run backup
+        env:
+          APP_DATABASE_URL: ${{ secrets.APP_DATABASE_URL }}
+        run: |
+          mkdir -p backups
+          node -e "
+          const { Client } = require('pg');
+          const fs = require('fs');
+          const TABLES = ['users','categories','products','cart_items','wishlist','orders','order_items','reviews','notifications'];
+          (async () => {
+            const c = new Client({ connectionString: process.env.APP_DATABASE_URL });
+            await c.connect();
+            const out = { exported_at: new Date().toISOString(), tables: {} };
+            for (const t of TABLES) {
+              const r = await c.query('SELECT * FROM \"' + t + '\"');
+              out.tables[t] = r.rows;
+            }
+            await c.end();
+            const date = new Date().toISOString().slice(0, 10);
+            const path = 'backups/crown-' + date + '.json';
+            fs.writeFileSync(path, JSON.stringify(out, null, 2));
+            const size = (fs.statSync(path).size / 1024).toFixed(2);
+            const total = Object.values(out.tables).reduce((s, r) => s + r.length, 0);
+            console.log('Wrote ' + path + ' — ' + total + ' rows, ' + size + ' KB');
+          })().catch(e => { console.error(e); process.exit(1); });
+          "
+
+      - name: Commit and push
+        run: |
+          git add backups/
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Daily backup: $(date -u +%Y-%m-%d)"
+            git push origin HEAD:backups
+          fi

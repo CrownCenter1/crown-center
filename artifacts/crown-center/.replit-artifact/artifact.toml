@@ -1,0 +1,26 @@
+kind = "web"
+previewPath = "/"
+title = "مركز كراون"
+version = "1.0.0"
+id = "artifacts/crown-center"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23571
+
+[services.development]
+run = "pnpm --filter @workspace/crown-center run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/crown-center", "run", "build" ]
+run = "node artifacts/crown-center/server.mjs"
+
+[services.env]
+PORT = "23571"
+BASE_PATH = "/"

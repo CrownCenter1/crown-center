@@ -1,0 +1,12 @@
+{
+  "buildCommand": "pnpm install && pnpm run typecheck:libs && pnpm --filter @workspace/crown-center run build",
+  "outputDirectory": "artifacts/crown-center/dist/public",
+  "framework": null,
+  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    }
+  ]
+}
