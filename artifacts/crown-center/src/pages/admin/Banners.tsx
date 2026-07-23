@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Link } from "wouter";
-import { Plus, Trash2, Eye, EyeOff, ArrowUp, ArrowDown, Save, X, Image } from "lucide-react";
+import { Plus, Trash2, Eye, EyeOff, ArrowUp, ArrowDown, Save, X, Image, Pencil } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import ImageUpload from "@/components/ImageUpload";
@@ -18,16 +18,39 @@ interface Banner {
 }
 
 const API = "/api/banners";
+const LONG_PRESS_MS = 500;
 
 async function fetchBanners(): Promise<Banner[]> {
   const res = await apiFetch(`${API}/all`);
   return res.json();
 }
 
-const emptyForm = {
-  imageUrl: "",
-  isActive: true,
-};
+const emptyForm = { imageUrl: "", isActive: true };
+
+// ── Long-press hook ──────────────────────────────────────────────
+function useLongPress(onLongPress: () => void, ms = LONG_PRESS_MS) {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const firedRef = useRef(false);
+
+  const start = useCallback((e: React.MouseEvent | React.TouchEvent) => {
+    // prevent context menu on long-press on mobile
+    e.preventDefault();
+    firedRef.current = false;
+    timerRef.current = setTimeout(() => {
+      firedRef.current = true;
+      onLongPress();
+    }, ms);
+  }, [onLongPress, ms]);
+
+  const cancel = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
+  // returns true if we should suppress the click (long press already fired)
+  const wasFired = useCallback(() => firedRef.current, []);
+
+  return { start, cancel, wasFired };
+}
 
 export default function AdminBanners() {
   const { toast } = useToast();
@@ -37,22 +60,30 @@ export default function AdminBanners() {
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
+
+  // which banner id has the action overlay open
+  const [activeBannerId, setActiveBannerId] = useState<number | null>(null);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["admin-banners"] });
 
+  // close overlay when clicking outside
+  useEffect(() => {
+    if (activeBannerId === null) return;
+    const handler = () => setActiveBannerId(null);
+    document.addEventListener("pointerdown", handler);
+    return () => document.removeEventListener("pointerdown", handler);
+  }, [activeBannerId]);
+
+  // ── Mutations ────────────────────────────────────────────────────
   const createMutation = useMutation({
     mutationFn: async (data: typeof emptyForm & { sortOrder: number }) => {
       const res = await apiFetch(API, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: " ",
-          subtitle: " ",
-          ctaText: " ",
-          ctaHref: "/products",
-          imageUrl: data.imageUrl,
-          sortOrder: data.sortOrder,
-          isActive: data.isActive,
+          title: " ", subtitle: " ", ctaText: " ", ctaHref: "/products",
+          imageUrl: data.imageUrl, sortOrder: data.sortOrder, isActive: data.isActive,
         }),
       });
       return res.json();
@@ -65,11 +96,7 @@ export default function AdminBanners() {
       const res = await apiFetch(`${API}/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...existing,
-          imageUrl: data.imageUrl,
-          isActive: data.isActive,
-        }),
+        body: JSON.stringify({ ...existing, imageUrl: data.imageUrl, isActive: data.isActive }),
       });
       return res.json();
     },
@@ -80,7 +107,7 @@ export default function AdminBanners() {
     mutationFn: async (id: number) => {
       await apiFetch(`${API}/${id}`, { method: "DELETE" });
     },
-    onSuccess: () => { invalidate(); toast({ title: "تم الحذف" }); },
+    onSuccess: () => { invalidate(); setActiveBannerId(null); toast({ title: "تم الحذف" }); },
   });
 
   const toggleMutation = useMutation({
@@ -92,7 +119,7 @@ export default function AdminBanners() {
       });
       return res.json();
     },
-    onSuccess: () => invalidate(),
+    onSuccess: () => { invalidate(); setActiveBannerId(null); },
   });
 
   const reorderMutation = useMutation({
@@ -107,8 +134,7 @@ export default function AdminBanners() {
     onSuccess: () => invalidate(),
   });
 
-  const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
-
+  // ── Helpers ──────────────────────────────────────────────────────
   function resetForm() {
     setForm(emptyForm);
     setEditId(null);
@@ -120,6 +146,7 @@ export default function AdminBanners() {
     setForm({ imageUrl: b.imageUrl, isActive: b.isActive });
     setEditId(b.id);
     setEditingBanner(b);
+    setActiveBannerId(null);
     setShowForm(true);
   }
 
@@ -135,22 +162,21 @@ export default function AdminBanners() {
 
   function moveUp(idx: number) {
     if (idx === 0) return;
-    const curr = banners[idx];
-    const prev = banners[idx - 1];
+    const curr = banners[idx], prev = banners[idx - 1];
     reorderMutation.mutate({ id: curr.id, newOrder: prev.sortOrder, data: curr });
     reorderMutation.mutate({ id: prev.id, newOrder: curr.sortOrder, data: prev });
   }
 
   function moveDown(idx: number) {
     if (idx === banners.length - 1) return;
-    const curr = banners[idx];
-    const next = banners[idx + 1];
+    const curr = banners[idx], next = banners[idx + 1];
     reorderMutation.mutate({ id: curr.id, newOrder: next.sortOrder, data: curr });
     reorderMutation.mutate({ id: next.id, newOrder: curr.sortOrder, data: next });
   }
 
   const isPending = createMutation.isPending || updateMutation.isPending;
 
+  // ── Render ───────────────────────────────────────────────────────
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
       {/* Header */}
@@ -162,7 +188,7 @@ export default function AdminBanners() {
             <span className="text-white text-sm">البنرات الرئيسية</span>
           </div>
           <h1 className="text-2xl font-bold text-white">صور البنر الرئيسي</h1>
-          <p className="text-gray-500 text-sm mt-1">ارفع صور البانر المتحرك على الصفحة الرئيسية</p>
+          <p className="text-gray-500 text-sm mt-1">اضغط مطولاً على أي صورة لتظهر خيارات التعديل</p>
         </div>
         <button
           onClick={() => { resetForm(); setShowForm(true); }}
@@ -187,7 +213,6 @@ export default function AdminBanners() {
               label="صورة البنر"
               required
             />
-
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -199,7 +224,6 @@ export default function AdminBanners() {
                 <span className="text-gray-300 text-sm">تفعيل (تظهر على الموقع)</span>
               </label>
             </div>
-
             <div className="flex gap-3 pt-2">
               <button
                 type="submit"
@@ -233,80 +257,187 @@ export default function AdminBanners() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           {banners.map((banner, idx) => (
-            <div
+            <BannerCard
               key={banner.id}
-              className={`relative group luxury-card rounded-2xl overflow-hidden transition-all ${!banner.isActive ? "opacity-40" : ""}`}
-            >
-              {/* Image */}
-              <div className="aspect-video w-full bg-[#0a0a0a]">
-                <img
-                  src={banner.imageUrl}
-                  alt=""
-                  className="w-full h-full object-cover"
-                  onError={(e) => { (e.target as HTMLImageElement).src = "https://placehold.co/400x225/111/c9a227?text=صورة"; }}
-                />
-              </div>
-
-              {/* Overlay actions on hover */}
-              <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => moveUp(idx)}
-                    disabled={idx === 0}
-                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg text-white disabled:opacity-20 transition"
-                    title="تحريك لليسار"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => moveDown(idx)}
-                    disabled={idx === banners.length - 1}
-                    className="p-2 bg-white/10 hover:bg-white/20 rounded-lg text-white disabled:opacity-20 transition"
-                    title="تحريك لليمين"
-                  >
-                    <ArrowDown className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => toggleMutation.mutate(banner)}
-                    className={`p-2 rounded-lg transition ${banner.isActive ? "bg-green-500/20 text-green-400 hover:bg-green-500/30" : "bg-white/10 text-gray-400 hover:bg-white/20"}`}
-                    title={banner.isActive ? "إخفاء" : "إظهار"}
-                  >
-                    {banner.isActive ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                  </button>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => startEdit(banner)}
-                    className="px-3 py-1.5 bg-amber-400 text-black text-xs font-bold rounded-lg hover:bg-amber-300 transition"
-                  >
-                    تغيير الصورة
-                  </button>
-                  <button
-                    onClick={() => { if (confirm("حذف هذه الصورة؟")) deleteMutation.mutate(banner.id); }}
-                    className="p-1.5 bg-red-500/20 text-red-400 hover:bg-red-500/30 rounded-lg transition"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Order badge */}
-              <div className="absolute top-2 right-2 w-6 h-6 bg-black/60 rounded-full flex items-center justify-center text-amber-400 text-xs font-bold">
-                {idx + 1}
-              </div>
-
-              {/* Hidden badge */}
-              {!banner.isActive && (
-                <div className="absolute top-2 left-2 bg-gray-800/90 text-gray-400 text-[10px] px-2 py-0.5 rounded-full">مخفية</div>
-              )}
-            </div>
+              banner={banner}
+              idx={idx}
+              total={banners.length}
+              isActive={activeBannerId === banner.id}
+              onLongPress={() => setActiveBannerId(banner.id)}
+              onDismiss={() => setActiveBannerId(null)}
+              onEdit={() => startEdit(banner)}
+              onToggle={() => toggleMutation.mutate(banner)}
+              onDelete={() => { if (confirm("حذف هذه الصورة؟")) deleteMutation.mutate(banner.id); }}
+              onMoveUp={() => moveUp(idx)}
+              onMoveDown={() => moveDown(idx)}
+            />
           ))}
         </div>
       )}
 
       <p className="text-gray-600 text-xs text-center mt-6">
-        الرقم يمثل ترتيب الصورة في البانر — مرّر على الصورة للخيارات
+        اضغط مطولاً على البنر لتظهر خيارات التعديل والحذف والإخفاء
       </p>
     </div>
+  );
+}
+
+// ── BannerCard ────────────────────────────────────────────────────
+interface BannerCardProps {
+  banner: Banner;
+  idx: number;
+  total: number;
+  isActive: boolean;
+  onLongPress: () => void;
+  onDismiss: () => void;
+  onEdit: () => void;
+  onToggle: () => void;
+  onDelete: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+}
+
+function BannerCard({
+  banner, idx, total, isActive,
+  onLongPress, onDismiss,
+  onEdit, onToggle, onDelete,
+  onMoveUp, onMoveDown,
+}: BannerCardProps) {
+  const { start, cancel, wasFired } = useLongPress(onLongPress);
+
+  return (
+    <div
+      className={`relative rounded-2xl overflow-hidden select-none transition-all duration-200 luxury-card
+        ${!banner.isActive ? "opacity-50" : ""}
+        ${isActive ? "ring-2 ring-amber-400 scale-[0.98]" : ""}
+      `}
+      style={{ touchAction: "none" }}
+      onMouseDown={start}
+      onMouseUp={cancel}
+      onMouseLeave={cancel}
+      onTouchStart={start}
+      onTouchEnd={cancel}
+      onTouchCancel={cancel}
+      onContextMenu={e => { e.preventDefault(); onLongPress(); }}
+      onClick={() => { if (wasFired()) onDismiss(); }}
+    >
+      {/* Banner image */}
+      <img
+        src={banner.imageUrl}
+        alt={`بنر ${idx + 1}`}
+        className="w-full h-40 object-cover pointer-events-none"
+        draggable={false}
+      />
+
+      {/* Dim overlay when active */}
+      {isActive && (
+        <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" />
+      )}
+
+      {/* ── Action overlay (long-press) ── */}
+      {isActive && (
+        <div
+          className="absolute inset-0 flex flex-col items-center justify-center gap-4 z-20"
+          onPointerDown={e => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-4">
+            {/* Edit */}
+            <ActionBtn
+              onClick={() => { onEdit(); onDismiss(); }}
+              color="amber"
+              label="تعديل الصورة"
+            >
+              <Pencil className="w-5 h-5" />
+            </ActionBtn>
+
+            {/* Toggle visibility */}
+            <ActionBtn
+              onClick={() => { onToggle(); }}
+              color={banner.isActive ? "gray" : "green"}
+              label={banner.isActive ? "إخفاء" : "إظهار"}
+            >
+              {banner.isActive ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+            </ActionBtn>
+
+            {/* Delete */}
+            <ActionBtn
+              onClick={() => { onDelete(); onDismiss(); }}
+              color="red"
+              label="حذف"
+            >
+              <Trash2 className="w-5 h-5" />
+            </ActionBtn>
+          </div>
+
+          {/* Reorder row */}
+          <div className="flex items-center gap-3">
+            <button
+              onClick={onMoveUp}
+              disabled={idx === 0}
+              className="p-1.5 bg-white/10 hover:bg-white/20 rounded-lg text-white disabled:opacity-20 transition text-xs flex items-center gap-1"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+              <span>للأمام</span>
+            </button>
+            <button
+              onClick={onMoveDown}
+              disabled={idx === total - 1}
+              className="p-1.5 bg-white/10 hover:bg-white/20 rounded-lg text-white disabled:opacity-20 transition text-xs flex items-center gap-1"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+              <span>للخلف</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Order badge */}
+      <div className="absolute top-2 right-2 w-6 h-6 bg-black/70 rounded-full flex items-center justify-center text-amber-400 text-xs font-bold z-10">
+        {idx + 1}
+      </div>
+
+      {/* Hidden badge */}
+      {!banner.isActive && (
+        <div className="absolute top-2 left-2 bg-gray-900/90 text-gray-400 text-[10px] px-2 py-0.5 rounded-full z-10 flex items-center gap-1">
+          <EyeOff className="w-3 h-3" />
+          مخفية
+        </div>
+      )}
+
+      {/* Long-press hint (subtle, bottom of card) */}
+      {!isActive && (
+        <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/50 to-transparent py-2 flex justify-center opacity-0 hover:opacity-100 transition-opacity">
+          <span className="text-gray-400 text-[10px]">اضغط مطولاً للخيارات</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── ActionBtn ─────────────────────────────────────────────────────
+const colorMap = {
+  amber: "bg-amber-400/90 hover:bg-amber-400 text-black",
+  red:   "bg-red-500/80   hover:bg-red-500   text-white",
+  green: "bg-green-500/80 hover:bg-green-500 text-white",
+  gray:  "bg-white/20     hover:bg-white/30  text-white",
+};
+
+function ActionBtn({
+  children, onClick, color, label,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  color: keyof typeof colorMap;
+  label: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex flex-col items-center gap-1.5 px-3 py-2.5 rounded-xl transition-all active:scale-95 ${colorMap[color]}`}
+      title={label}
+    >
+      {children}
+      <span className="text-[10px] font-semibold whitespace-nowrap">{label}</span>
+    </button>
   );
 }
