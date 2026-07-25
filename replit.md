@@ -1,45 +1,83 @@
-# [Project name]
+# مركز كراون — Crown Center
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+    متجر إلكتروني لبيع الهواتف والإكسسوارات.
 
-## Run & Operate
+    ---
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+    ## ⚠️ تحذير مهم لأي ذكاء اصطناعي يعدّل هذا المشروع
 
-## Stack
+    **اقرأ هذا أولاً قبل أي تعديل.**
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+    ### البنية التقنية الكاملة
 
-## Where things live
+    | الطبقة | التقنية | الرابط |
+    |--------|---------|--------|
+    | Frontend (الواجهة) | React + Vite → Cloudflare Workers | crowncenter.net |
+    | Backend (API) | Express + Node.js → Render | crown-center-api.onrender.com |
+    | Database | PostgreSQL عبر Supabase | Supabase dashboard |
+    | CDN / Proxy | Cloudflare Workers | يوجّه /api/* لـ Render |
+    | Domain | Namecheap → Cloudflare | crowncenter.net |
+    | Source Code | GitHub | CrownCenter1/crown-center |
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+    ### كيف يعمل توجيه الـ API
 
-## Architecture decisions
+    Cloudflare Worker في `artifacts/crown-center/worker.js` يوجّه:
+    - `/api/*` → `https://crown-center-api.onrender.com/api/*` (Render)
+    - أي مسار آخر → ملفات الـ Frontend الثابتة
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+    **لذلك: الـ Frontend يجب أن يستخدم URLs نسبية دائماً مثل `/api/categories`**
+    **لا تضع رابطاً مطلقاً في `VITE_API_URL` — يجب أن يكون فارغاً.**
 
-## Product
+    ### قواعد لا تُكسر أبداً
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+    1. **`VITE_API_URL` يجب أن يكون فارغاً دائماً** — الـ CF Worker يتولى التوجيه
+    2. **لا تغيّر `worker.js` إلا إذا فهمت بالكامل كيف يعمل**
+    3. **`lib/db/src/schema/index.ts` يجب أن يُصدّر جميع الجداول** (export * from كل ملف)
+    4. **Render يستخدم `APP_DATABASE_URL` وليس `DATABASE_URL`**
+    5. **بعد أي تعديل، اختبر هذين الرابطين:**
+     - `https://crowncenter.net/api/categories`
+     - `https://crowncenter.net/api/products?limit=3`
 
-## User preferences
+    ---
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+    ## Run & Operate
 
-## Gotchas
+    - `pnpm --filter @workspace/api-server run dev` — تشغيل API server (port 5000)
+    - `pnpm run typecheck` — فحص TypeScript
+    - `pnpm run build` — بناء المشروع
+    - `pnpm --filter @workspace/api-spec run codegen` — إعادة توليد API hooks من OpenAPI spec
+    - `pnpm --filter @workspace/db run push` — رفع تغييرات DB schema (للتطوير فقط)
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+    ## Stack
 
-## Pointers
+    - pnpm workspaces، Node.js 24، TypeScript 5.9
+    - API: Express 5
+    - DB: PostgreSQL + Drizzle ORM (Supabase)
+    - Validation: Zod، drizzle-zod
+    - API codegen: Orval (من OpenAPI spec)
+    - Build: esbuild (CJS bundle)
+    - Frontend: React + Vite + Tailwind CSS
+    - Deployment: Cloudflare Workers (frontend) + Render (backend)
 
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+    ## Environment Variables على Render
+
+    | المتغير | الوصف |
+    |---------|-------|
+    | `APP_DATABASE_URL` | Supabase PostgreSQL connection string |
+    | `SESSION_SECRET` | سر الجلسات |
+    | `SUPABASE_URL` | رابط مشروع Supabase |
+    | `SUPABASE_ANON_KEY` | مفتاح Supabase العام |
+    | `SUPABASE_SERVICE_ROLE_KEY` | مفتاح Supabase للخدمة |
+    | `GEMINI_API_KEY` | مفتاح Google Gemini |
+    | `VAPID_PUBLIC_KEY` | مفتاح Push Notifications العام |
+    | `VAPID_PRIVATE_KEY` | مفتاح Push Notifications الخاص |
+
+    ## GitHub Secrets (للـ CI/CD فقط)
+
+    | السر | الوصف |
+    |------|-------|
+    | `CLOUDFLARE_API_TOKEN` | توكن Cloudflare للـ deployment |
+    | `CLOUDFLARE_ACCOUNT_ID` | معرف حساب Cloudflare |
+    | `VITE_GOOGLE_CLIENT_ID` | معرف Google OAuth للـ frontend |
+    | ~~`VITE_API_URL`~~ | **محذوف — يجب أن يكون فارغاً دائماً** |
+    
