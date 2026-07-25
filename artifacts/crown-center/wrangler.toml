@@ -6,3 +6,7 @@ main = "worker.js"
 directory = "./dist/public"
 not_found_handling = "single-page-application"
 binding = "ASSETS"
+
+# Keep Render warm — ping every 14 min so free-tier service never cold-starts
+[triggers]
+crons = ["*/14 * * * *"]

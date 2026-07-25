@@ -16,4 +16,15 @@ export default {
 
     return env.ASSETS.fetch(request);
   },
+
+  // Cron trigger: runs every 14 minutes to keep Render warm.
+  // Render free tier sleeps after 15 min of inactivity; this prevents cold starts.
+  async scheduled(event, env, ctx) {
+    try {
+      const res = await fetch(`${RENDER_API}/api/healthz`, { method: "GET" });
+      console.log(`[keep-warm] Render health: ${res.status}`);
+    } catch (err) {
+      console.error(`[keep-warm] Render ping failed:`, err.message);
+    }
+  },
 };
