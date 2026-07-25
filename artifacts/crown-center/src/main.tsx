@@ -3,11 +3,9 @@ import App from "./App";
 import "./index.css";
 import { setBaseUrl, setAuthTokenGetter } from "@workspace/api-client-react";
 
-// في الإنتاج على Vercel، اضبط VITE_API_URL على رابط سيرفر الـ API
-// مثال: https://crown-center-api.railway.app
-// في التطوير على Replit، اتركه فارغاً لاستخدام الروابط النسبية
-const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "";
-setBaseUrl(apiUrl.length > 0 ? apiUrl : null);
+// API calls use relative URLs — the Cloudflare Worker proxies /api/* to Render.
+    // Never set VITE_API_URL to an absolute URL in the Cloudflare deployment.
+    setBaseUrl(null);
 
 setAuthTokenGetter(() => localStorage.getItem("auth_token"));
 
