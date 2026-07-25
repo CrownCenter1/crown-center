@@ -114,9 +114,21 @@ function CategorySection({ cat, newArrivals, loadingNew }: { cat: Category; newA
 }
 
 export default function Home() {
-  const { data: newArrivals, isLoading: loadingNew } = useGetNewArrivals();
-  const { data: categories } = useListCategories();
+  const { data: newArrivals, isLoading: loadingNew, isError: newArrivalsError } = useGetNewArrivals();
+  const { data: categories, isError: categoriesError, refetch: refetchCategories } = useListCategories();
   const [storeLocationUrl, setStoreLocationUrl] = useState("");
+  const [apiError, setApiError] = useState(false);
+
+  // Warm up Render on mount to prevent cold-start failures
+  useEffect(() => {
+    apiFetch("/api/healthz").catch(() => {});
+  }, []);
+
+  // Track when all main data queries have errored out
+  useEffect(() => {
+    if (categoriesError && newArrivalsError) setApiError(true);
+    else if (!categoriesError && !newArrivalsError) setApiError(false);
+  }, [categoriesError, newArrivalsError]);
 
   useEffect(() => {
     apiFetch("/api/settings")
@@ -288,6 +300,22 @@ export default function Home() {
         />
       ))}
 
+
+      {/* ── API Error Retry Banner ── */}
+      {apiError && (
+        <div className="mx-3 mt-4 rounded-2xl border border-red-800/40 bg-gradient-to-l from-[#1a0a0a] to-[#0a0a0a] p-4 flex items-center gap-4">
+          <div className="flex-1">
+            <p className="text-white font-bold text-sm">تعذّر تحميل المنتجات</p>
+            <p className="text-gray-500 text-xs mt-0.5">تحقق من الاتصال أو أعد المحاولة</p>
+          </div>
+          <button
+            onClick={() => { setApiError(false); refetchCategories(); window.location.reload(); }}
+            className="shrink-0 px-4 py-2 bg-amber-400 text-black font-bold rounded-xl text-xs hover:bg-amber-300 transition-colors"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
 
       {/* ── Contact Card ── */}
       <section className="mt-4 mx-3 flex flex-col gap-3">
